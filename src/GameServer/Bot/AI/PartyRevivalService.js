@@ -478,7 +478,7 @@ function shouldTownRespawn(leaderSession, deadSession, now = Date.now()) {
     const attempt = leaderSession.partyRevivalAttempt;
     const members = partySessions(leaderSession);
     const pvpRecovery = PartyPvpDeath.townRecoveryAllowed(deadSession, members);
-    if (pvpRecovery !== null) return pvpRecovery;
+    if (pvpRecovery === true) return true;
     if (!leaderSession?.actor?.fetchIsOnline?.()) return true;
     if (attempt?.targetId === deadSession.actor.fetchId()) {
         const provider = members.find(s => s.actor.fetchId() === attempt.providerId);
@@ -490,6 +490,9 @@ function shouldTownRespawn(leaderSession, deadSession, now = Date.now()) {
     const background = !!leaderSession.hotBackgroundPartyId && !leaderSession.partyCompanion;
     if (background && !partySessions(leaderSession).some(s => isAlive(s)
         && withinReviveApproach(s.actor, deadSession.actor) && learnedResurrectionSkills(s.actor).length > 0)) return true;
+
+    // Even ongoing combat cannot keep a PvP casualty waiting indefinitely.
+    if (pvpRecovery === false && now - (deadSession.deathTimerStart ?? now) >= PARTY_REVIVE_TIMEOUT_MS) return true;
 
     // A resurrection provider cannot safely cast while the party is still
     // fighting. Pause the actual wait budget instead of letting wall-clock

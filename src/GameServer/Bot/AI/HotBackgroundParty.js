@@ -294,7 +294,19 @@ function tick(session, bot, Generics, AI, now = Date.now()) {
             return true;
         }
     }
-    const members = roster(session).filter(s => Threats.alive(s.actor) && !s.hotRaidCasualtyAt);
+    // Keep town recoveries out of the formation so survivors can keep hunting.
+    const recovery = session.partyPvpReturn;
+    if (recovery) {
+        if (recovery.partyId === party.partyId && (now < recovery.until || roster(session).some(s =>
+            s !== session && Threats.alive(s.actor) && !s.partyPvpReturn &&
+            invoke('GameServer/Bot/AI/BotPvpThreats').context(s, now, { observeOnly: true }).threats.length > 0))) {
+            session.lastDecision = { action: 'party_pvp_recovery', partyId: party.partyId, at: now };
+            return true;
+        }
+        delete session.partyPvpReturn;
+    }
+    const members = roster(session).filter(s => Threats.alive(s.actor) && !s.hotRaidCasualtyAt
+        && s.partyPvpReturn?.partyId !== party.partyId);
     if (!members.length) return true;
     if (party.stats?.warOperation && require('../../Clan/ClanWarConfig').enabled
         && !session.pvpDefense && !session.pvpRevenge && !session.pvpEncounter && !Awareness.npcThreateningActor(session)) {

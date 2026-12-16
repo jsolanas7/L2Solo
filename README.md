@@ -302,6 +302,7 @@ Already assembled members are skipped. Unavailable characters are reported in ch
 
 | Command | What it does |
 | --- | --- |
+| `.gotobot <name>` | Teleport to a bot. A background bot is activated with its party if available. |
 | `.botstatus [name]` / `.bs [name]` | Show the bot overview panel, or detailed status for the named bot. |
 | `.botpath [name]` / `.bpath [name]` | Inspect bot movement, town-route waypoints and geodata path diagnostics. |
 

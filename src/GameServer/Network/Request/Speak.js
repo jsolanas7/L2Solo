@@ -149,6 +149,11 @@ function dispatchLocalCommand(session, data) {
         return true;
     }
 
+    const goToBot = /^\.gotobot(?:\s+(.*))?$/i.exec(String(data.text || '').trim());
+    if (goToBot) {
+        require('../../Bot/GoToBot')(session, goToBot[1]);
+        return true;
+    }
     if (data.text === '.admin') {
         invoke(path.actor).adminPanel(session, session.actor);
         return true;

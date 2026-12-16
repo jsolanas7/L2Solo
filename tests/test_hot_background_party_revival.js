@@ -143,17 +143,20 @@ try {
     leader.actor.state.setDead(true); healer.actor.state.setDead(true);
     assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now), true, 'a wipe releases the group for town recovery');
 
-    // PvP deaths stay dead even after combat ends, without a healer and far
-    // beyond the ordinary respawn/rescue deadlines. PvE keeps its old rules.
+    // Unsupported casualties restart in town even with surviving allies.
     leader.actor.state.setDead(false); healer.actor.state.setDead(false);
     leader.actor.skillset.skills = []; healer.actor.skillset.skills = [];
     PvpDeath.noteDeath(fallen, true);
     fallen.deathTimerStart = now - 13000;
     danger = true;
+    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now), true);
+    healer.actor.skillset.skills = [resurrection];
     assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now), false);
+    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now + 61000), true);
+    healer.actor.skillset.skills = [];
     danger = false; healer.actor.x = 10000;
-    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now + 86400000), false,
-        'ending PvP, elapsed time and a distant survivor cannot auto-revive a PvP casualty');
+    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now + 86400000), true,
+        'a distant survivor cannot block recovery');
     healer.actor.x = 0;
     PvpDeath.noteDeath(fallen, false);
     assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now + 13000), true,
@@ -161,8 +164,8 @@ try {
     PvpDeath.noteDeath(fallen, true);
     healer.actor.state.setDead(true); healer.deathTimerStart = now - 13000;
     PvpDeath.noteDeath(healer, true);
-    assert.strictEqual(Revival.shouldTownRespawn(leader, healer, now + 86400000), false,
-        'successive PvP casualties wait while the leader remains alive');
+    assert.strictEqual(Revival.shouldTownRespawn(leader, healer, now + 86400000), true,
+        'successive casualties can recover independently');
 
     const checkpoint = saved.length;
     try {
@@ -190,13 +193,19 @@ try {
         patch(Dispatcher, 'say', () => {});
         patch(nativeGenerics, 'teleportTo', (s, a, to) => restarts.push({ s, to }));
         Dispatcher.tick(fallen);
-        assert.strictEqual(fallen.actor.isDead(), true, 'the real death dispatcher keeps a PvP casualty dead');
-        assert.strictEqual(restarts.length, 0);
-        // A failed raid may not bypass the same PvP death rule.
-        stats.raidEncounter = { status: 'failed' };
-        Dispatcher.tick(fallen);
-        assert.strictEqual(fallen.actor.isDead(), true);
-        delete stats.raidEncounter;
+        assert.strictEqual(fallen.actor.isDead(), false);
+        assert.strictEqual(restarts.length, 1);
+        tick(fallen);
+        assert.strictEqual(fallen.lastDecision.action, 'party_pvp_recovery');
+        danger = true;
+        Hot.tick(fallen, fallen.actor, Generics, AI, fallen.partyPvpReturn.until);
+        assert.strictEqual(fallen.lastDecision.action, 'party_pvp_recovery');
+        danger = false;
+        Hot.tick(fallen, fallen.actor, Generics, AI, fallen.partyPvpReturn.until);
+        assert.strictEqual(fallen.partyPvpReturn, undefined, 'the bot rejoins after the delay when PvP has ended');
+        fallen.actor.state.setDead(true); fallen.deathTimerStart = now - 13000;
+        PvpDeath.noteDeath(fallen, true);
+        restarts.length = 0;
         leader.actor.state.setDead(true); leader.deathTimerStart = now - 13000;
         PvpDeath.noteDeath(leader, true);
         for (const member of [fallen, leader, healer]) Dispatcher.tick(member);
@@ -205,6 +214,7 @@ try {
         assert.strictEqual(restarts.length, 3);
         assert(restarts.every(r => JSON.stringify(r.to) === JSON.stringify(town)), 'all wiped members restart in town');
         assert(group.every(s => s.partyPvpDeath === null), 'town recovery clears each released death');
+        for (const member of group) delete member.partyPvpReturn;
     } finally {
         while (saved.length > checkpoint) saved.pop()();
     }

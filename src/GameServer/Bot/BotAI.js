@@ -620,7 +620,8 @@ const BotAI = {
                 ? invoke('GameServer/Bot/Population/BackgroundPartyState').find(session.hotBackgroundPartyId)
                 : null;
             const failedBotClanRaid = hotParty?.stats?.raidEncounter?.status === 'failed';
-            const pvpCasualty = require('./PartyPvpDeath').matches(session.partyPvpDeath, session.hotBackgroundPartyId);
+            const PartyPvpDeath = require('./PartyPvpDeath');
+            const pvpCasualty = PartyPvpDeath.matches(session.partyPvpDeath, session.hotBackgroundPartyId);
             const partyRescuePending = (!failedBotClanRaid || pvpCasualty) && (ritualRescuePending
                 || rescueLeader && !PartyRevivalService.shouldTownRespawn(rescueLeader, session));
             // Companions wait for the party's resurrection attempt.  The
@@ -679,6 +680,10 @@ const BotAI = {
                     spawnTarget = recoveryHall?.spawn || this.getDeathRespawnTarget(session, bot, false);
                 }
                 
+                if (pvpCasualty) {
+                    session.partyPvpReturn = { partyId: session.hotBackgroundPartyId, until: Date.now() + PartyPvpDeath.RETURN_DELAY_MS };
+                    delete session.backgroundPartyReturn;
+                }
                 Generics.teleportTo(session, bot, spawnTarget);
                 
                 this.say(session, getRandomPhrase('revived'), { ambient: true, key: 'revived' });

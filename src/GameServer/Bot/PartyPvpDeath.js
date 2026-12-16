@@ -1,6 +1,5 @@
-// A PvP casualty belongs to its current autonomous party until resurrection
-// or a full wipe. The release is retained for every casualty so restarting
-// the first member cannot strand the remaining corpses behind a living ally.
+const RETURN_DELAY_MS = 1 * 60 * 1000;
+
 function matches(death, partyId) {
     return !!death && partyId != null && String(death.partyId) === String(partyId);
 }
@@ -31,4 +30,4 @@ function releaseColdWipe(members, partyId) {
     return members.map(member => ({ ...member, stats: { ...member.stats, partyPvpDeath: { partyId, released: true } } }));
 }
 
-module.exports = { matches, pending, noteDeath, townRecoveryAllowed, releaseColdWipe };
+module.exports = { RETURN_DELAY_MS, matches, pending, noteDeath, townRecoveryAllowed, releaseColdWipe };
