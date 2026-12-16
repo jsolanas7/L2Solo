@@ -50,7 +50,7 @@ function resolve({ party, members, timestamp: at, episodeId, assessRelationship 
                 cooldowns: { ...caster.stats?.coldCombat?.cooldowns, [skill.selfId]: at + Number(skill.reuse || 0) } } }
         });
         patches.set(dead.characterId, { activity: 'resting', restoreExpPercent: Number(skill.power || 0), vitals: { ...dead.vitals, hp: Formulas.respawnHp(dead.vitals.maxHp) },
-            stats: { ...dead.stats, restUntil: until,
+            stats: { ...dead.stats, restUntil: until, partyPvpDeath: null,
                 coldPvp: { ...dead.stats?.coldPvp, recoverUntil: 0, flagUntil: 0 },
                 coldCombat: { ...dead.stats?.coldCombat, effects: [], cp: 0, cpAt: at, charges: 0, chargeExpiresAt: null, summon: null } } });
         return result('party_resurrected', patches, until,

@@ -279,8 +279,20 @@ async function main() {
     assert.strictEqual(recovery.debug.fights, 0);
     assert(recovery.memberResults.every(r => r.result.materialize.exp === 0));
     assert.strictEqual(recovery.memberResults[0].result.patch.vitals, undefined, 'dead member remains dead until recovery');
-    const revived = Resolver.resolveDeathRecovery(state(1), state(1).stats.coldPvp.recoverUntil);
+    const atRecovery = state(1).stats.coldPvp.recoverUntil;
+    const held = PartyResolver.resolve({ party: Parties.find(state(1).party.partyId), members: [state(1), state(2)],
+        spot: { id: 'test' }, timestamp: atRecovery + 86400000 });
+    assert.strictEqual(held.memberResults[0].result.patch.vitals, undefined,
+        'a PvP casualty cannot recover on a timer while its party survives');
+    const wiped = [
+        state(1), { ...state(2), activity: 'dead', vitals: { ...state(2).vitals, hp: 0 } }
+    ];
+    const recovered = PartyResolver.resolve({ party: Parties.find(state(1).party.partyId), members: wiped,
+        spot: { id: 'test' }, timestamp: atRecovery });
+    const revived = recovered.memberResults[0].result;
     assert(revived.patch.stats.coldPvp.recoverUntil === 0);
+    assert.strictEqual(revived.patch.stats.partyPvpDeath, null, 'town recovery clears the released PvP death');
+    assert.notDeepStrictEqual(revived.patch.loc, state(1).loc, 'the wiped party casualty recovers in town rather than on the battlefield');
     assert.deepStrictEqual([revived.patch.vitals.hp, revived.patch.vitals.mp], [Math.round(revived.patch.vitals.maxHp * 0.7),
         Math.min(revived.patch.vitals.maxMp, state(1).vitals.mp)], 'a cold respawn, as hot: 70% HP, MP as death left it');
 

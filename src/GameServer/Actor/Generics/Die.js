@@ -7,6 +7,7 @@ const EconomyContext = invoke('GameServer/Bot/Economy/EconomyContext');
 const EconomicValuation = invoke('GameServer/Bot/Economy/EconomicValuation');
 const Packet = require('../../Bot/Economy/StatsPacket');
 const { killEffect } = require('../../World/KillEffect');
+const PartyPvpDeath = require('../../Bot/PartyPvpDeath');
 
 function clearEffectsOnDeath(session, actor) {
     const silentMoving = Object.values(actor.effects || {}).find((effect) => effect?.stats?.silentMoving);
@@ -41,6 +42,16 @@ function die(session, actor, context = {}) {
     const killerPlayable = !!killer && killer !== actor && !killer.fetchKind;
     const ArenaDuelService = invoke('GameServer/World/ArenaDuelService');
     const siege = require('../../Siege/Runtime').restartOptions(actor);
+    if (victimSession?.hotBackgroundPartyId && !victimSession.partyCompanion) {
+        killEffect('death.party_pvp', () => {
+            const normalDeath = !siege && victimSession.arenaEphemeral !== true
+                && !victimSession.arenaDuelId && !ArenaDuelService.duelForActor?.(actor);
+            const fightingPlayers = normalDeath && (killerPlayable
+                || invoke('GameServer/Bot/AI/BotPvpThreats').context(victimSession,
+                    Number(context.timestamp || Date.now()), { observeOnly: true }).threats.length > 0);
+            PartyPvpDeath.noteDeath(victimSession, fightingPlayers);
+        });
+    }
     // The death's consequences (killEffect: `death.<what>`) run before and after the death itself
     // (the actor's timers, charges and effects cleared, dead state, the die packet), which is not
     // guarded: a failed PK drop or EXP loss still leaves a dead body, not one alive at 0 HP.

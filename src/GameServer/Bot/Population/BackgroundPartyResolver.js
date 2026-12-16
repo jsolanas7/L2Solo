@@ -1,4 +1,5 @@
 const PveEncounter = require('./ColdPveEncounter');
+const PartyPvpDeath = require('../PartyPvpDeath');
 const Assembly = require('./PartyHuntingAssembly');
 const ColdCompetitionWait = require('./ColdCompetitionWait');
 const Material = require('./CraftMaterialParty');
@@ -8,6 +9,25 @@ const PartyGoalPolicy = require('./PartyGoalPolicy');
 const PartySpotRiskPolicy = require('./PartySpotRiskPolicy');
 const ProgressionRates = invoke('GameServer/ProgressionRates');
 const BackgroundResolver = invoke('GameServer/Bot/Population/BackgroundResolver');
+
+function deathRecovery(state, timestamp) {
+    const partyId = state.party?.partyId || state.partyId;
+    if (PartyPvpDeath.pending(state.stats?.partyPvpDeath, partyId)) return { patch: {}, events: [],
+        materialize: { exp: 0, sp: 0, adena: 0, items: [] }, nextResolveAt: timestamp + 30000,
+        debug: { activity: 'dead', reason: 'party_pvp_casualty' } };
+    const result = BackgroundResolver.resolveDeathRecovery(state, timestamp, timestamp - ColdClock.step(state, timestamp).elapsedMs);
+    if (!PartyPvpDeath.matches(state.stats?.partyPvpDeath, partyId)) return result;
+    // Keep a full wipe's release until each member has actually restarted,
+    // including casualties still waiting out their existing recovery delay.
+    if (!(result.patch.vitals?.hp > 0)) return { ...result,
+        patch: { ...result.patch, stats: { ...state.stats, ...result.patch.stats, partyPvpDeath: state.stats.partyPvpDeath } } };
+    const towns = invoke('GameServer/World/TownRespawn');
+    const loc = towns.restartCoords({ fetchLocX: () => state.loc.locX, fetchLocY: () => state.loc.locY,
+        fetchLocZ: () => state.loc.locZ, fetchKarma: () => Number(state.stats?.karma || 0) });
+    return { ...result, patch: { ...result.patch, loc, currentRegion: towns.getClosestTown(loc.locX, loc.locY, loc.locZ).name,
+        stats: { ...result.patch.stats, partyPvpDeath: null } } };
+}
+
 const ColdCombatProfile = invoke('GameServer/Bot/Population/ColdCombatProfile');
 const ColdKillRewards = invoke('GameServer/Bot/Population/ColdKillRewards');
 const PartyAffinity = invoke('GameServer/Bot/Population/BackgroundPartyAffinity');
@@ -191,6 +211,7 @@ function assembling(party, members, spot, timestamp, reason, short = false) {
 const BackgroundPartyResolver = {
     resolveMeetingLifecycle({ party, members, timestamp = Date.now(), episodeId = null, assessRelationship = null }) {
         if (!party || !members?.some(member => member.stats?.tradeMeeting && !member.stats.partyMeeting)) return null;
+        members = PartyPvpDeath.releaseColdWipe(members, party.partyId);
         // A confirmed hot victory is terminal even if a personal agreement is held.
         if (party.stats?.objective?.sourceKind === 'raid' && party.stats?.raidEncounter?.status === 'defeated') {
             return { ...completedRaidResult(party, members, party.stats.raidEncounter, timestamp), atomic: true };
@@ -203,7 +224,7 @@ const BackgroundPartyResolver = {
         const memberResults = members.map(state => {
             let result;
             if (state.activity === 'dead' || state.vitals.hp <= 0) {
-                result = BackgroundResolver.resolveDeathRecovery(state, timestamp, timestamp - ColdClock.step(state, timestamp).elapsedMs);
+                result = deathRecovery(state, timestamp);
             } else if (state.activity === 'resting') {
                 result = BackgroundResolver.resolveRest(state, ColdClock.step(state, timestamp).elapsedMs, timestamp);
                 if (!state.stats?.tradeMeeting && result.patch?.activity === 'hunting')
@@ -225,6 +246,7 @@ const BackgroundPartyResolver = {
     // spotHunters: the bots on the spot, from the caller's occupancy (the kill share).
     resolve({ party, members, spot, targetNpcId = 0, lastFight = false, elapsedMs = 60000, spotHunters = 1, rng = Math.random,
         timestamp = Date.now(), episodeId = null, assessRelationship = null, raidOwner = null }) {
+        members = PartyPvpDeath.releaseColdWipe(members, party?.partyId);
         const meeting = BackgroundPartyResolver.resolveMeetingLifecycle({ party, members, timestamp, episodeId, assessRelationship });
         if (meeting) return meeting;
         if (!party || !members?.length || !spot) {
@@ -308,7 +330,7 @@ const BackgroundPartyResolver = {
         // delay. Neither standing regeneration nor the next PvE fight revives it.
         if (!raidCombatActive && members.some(s => s.vitals.hp <= 0)) {
             const memberResults = members.map(state => ({ state, result: state.vitals.hp <= 0
-                ? BackgroundResolver.resolveDeathRecovery(state, timestamp, timestamp - ColdClock.step(state, timestamp).elapsedMs)
+                ? deathRecovery(state, timestamp)
                 : { patch: {}, events: [], materialize: { exp: 0, sp: 0, adena: 0, items: [] }, nextResolveAt: timestamp + 1000 } }));
             const nextResolveAt = Math.max(...memberResults.map(r => r.result.nextResolveAt));
             for (const { state, result } of memberResults) {
@@ -319,6 +341,7 @@ const BackgroundPartyResolver = {
                 result.nextResolveAt = nextResolveAt;
             }
             return { memberResults, events: [], nextResolveAt,
+                ...(members.some(s => PartyPvpDeath.matches(s.stats?.partyPvpDeath, party.partyId)) ? { atomic: true } : {}),
                 partyPatch: { stats: { ...party.stats, restUntil: nextResolveAt, lastResolveAt: timestamp } },
                 debug: { reason: 'party_pvp_recovery', fights: 0, wins: 0 } };
         }

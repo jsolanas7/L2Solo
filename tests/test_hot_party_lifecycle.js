@@ -64,6 +64,7 @@ function fakeSession(state, data) {
         state: { fetchDead: () => dead, setDead: value => { dead = value; } }, destructor() { this.destroyed = true; },
         automation: { replenishVitals() {}, stopReplenish() {} } };
     const session = { actor, accountId: state.accountName, coldLifeState: state, populationStaging: true, spawnData: data,
+        partyPvpDeath: state.stats?.partyPvpDeath || null,
         fetchAccountId() { return this.accountId; },
         plan: 'hunting', dataSendToOthers() {} };
     actor.session = session;
@@ -100,6 +101,7 @@ async function run() {
     replace(Response, 'charInfo', () => Buffer.alloc(0));
     replace(Response, 'relationChanged', () => Buffer.alloc(0));
     replace(Life, 'partySessionSnapshot', (session, state, phase) => ({ ...state, phase,
+        stats: { ...state.stats, partyPvpDeath: session.partyPvpDeath || null },
         vitals: { hp: session.actor.fetchHp(), maxHp: 100, mp: session.actor.fetchMp(), maxMp: 100 } }));
     replace(Manager, 'loadAndSpawnBot', async (_account, data) => {
         assert(data.prepareOnly && data.coldLifeState.party.partyId, 'staged spawn preserves party identity');
@@ -157,6 +159,32 @@ async function run() {
     assert.strictEqual(Parties.find(party.partyId).stats.coldCompetition.conflictUntil, at + 600000);
     assert.strictEqual(JSON.stringify([1, 2, 3].map(id => Memory.snapshot(id))), beforeMemory, 'lifecycle does not invent relationship events');
     assert.strictEqual(notifications.length, 3);
+
+    // Cooling and activation must not silently resurrect a retained PvP corpse.
+    for (const state of cooled.states) {
+        await Life.upsertState({ ...state, activity: state.characterId === 1 ? 'dead' : 'grouped',
+            vitals: { ...state.vitals, hp: state.characterId === 1 ? 0 : 45, mp: 30 },
+            stats: { ...state.stats, ...(state.characterId === 1
+                ? { partyPvpDeath: { partyId: party.partyId, released: false } } : {}) }
+        }, 'test_pvp_casualty');
+    }
+    spawnCount = 0;
+    const withCorpse = await Lifecycle.activate(party.partyId);
+    assert(withCorpse.ok, JSON.stringify(withCorpse));
+    assert(Manager.sessions.every(s => !s.spawnData.spawnReady && !s.spawnData.readyOnActivation));
+    assert.strictEqual(Manager.sessions[0].actor.isDead(), true);
+    assert.strictEqual(Manager.sessions[0].actor.fetchHp(), 0);
+    assert.strictEqual(Manager.sessions[0].partyPvpDeath.released, false);
+    assert.strictEqual(Manager.sessions[1].actor.fetchHp(), 45, 'survivors retain their combat vitals too');
+    assert(!(await Lifecycle.cooldown(party.partyId, 'test_pvp_casualty', { ignoreVisibility: true })).ok,
+        'the existing visible-death guard still prevents discarding a hot corpse');
+    Manager.sessions[0].actor.state.setDead(false);
+    Manager.sessions[0].actor.setHp(70);
+    Manager.sessions[0].partyPvpDeath = null;
+    const corpseCooled = await Lifecycle.cooldown(party.partyId, 'test_pvp_resurrection', { ignoreVisibility: true });
+    assert(corpseCooled.ok, JSON.stringify(corpseCooled));
+    assert.strictEqual(corpseCooled.states[0].vitals.hp, 70);
+    assert.strictEqual(corpseCooled.states[0].stats.partyPvpDeath, null);
 
     party = await createParty([4, 5, 6]); spawnCount = 0; failAt = 2;
     const failed = await Lifecycle.activate(party.partyId);

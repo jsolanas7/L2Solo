@@ -619,6 +619,7 @@ const BotManager = {
                             spotId: botData.walkTo.spotId, destination: { ...botData.walkTo.destination },
                             coldTrip: botData.walkTo.trip || null, startedAt: Date.now(), lastCommandAt: 0 };
                         session.coldLifeState = botData.coldLifeState || null;
+                        session.partyPvpDeath = botData.coldLifeState?.stats?.partyPvpDeath || null;
                         session.activationEconomyDecision = botData.economyDecision || null;
                         session.populationLocationPolicy = botData.populationLocationPolicy || 'return';
                         if (botData.spawnReady !== false) {

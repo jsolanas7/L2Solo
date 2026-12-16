@@ -12,6 +12,8 @@
 
 Bots can defend their hunting targets, help teammates, or walk away from a fight. If a bot warns you about a monster it is already fighting, choose a different target to avoid escalating the dispute. Some bots actively hunt other characters as PKs. If a fight follows you into a camp, regroup or retreat with your party. Bots can remember attacks and may react the next time they encounter you.
 
+In an autonomous bot party, a member who dies during PvP stays dead until someone resurrects them or the entire party dies. Ending the fight does not restart individual casualties. After a full party wipe, the members can restart in town. Deaths while farming keep their usual recovery behavior.
+
 ## Duel a bot in Giran
 
 Talk to the **Arena Manager** in Giran. Choose an opponent by level, class, or name, then enter the arena and type `.go` to start. Use the manager's buff options if you want to change the setup before fighting.

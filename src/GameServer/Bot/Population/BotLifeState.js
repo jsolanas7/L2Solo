@@ -817,6 +817,7 @@ function recordFromSession(session, phase, reason = '') {
         pk: Number(actor.fetchPk?.() || 0),
         role: session.botStatus?.role || null,
         deathExperience: actor.deathExperience ? { ...actor.deathExperience } : null,
+        partyPvpDeath: session.partyPvpDeath || null,
         karma: Number(actor.fetchKarma?.() || 0),
         pvpEncounter: session.pvpEncounter || cache.get(characterId)?.stats?.pvpEncounter || null,
         coldPvp: { ...(cache.get(characterId)?.stats?.coldPvp || {}),

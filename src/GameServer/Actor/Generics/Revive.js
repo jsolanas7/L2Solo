@@ -11,6 +11,7 @@ function finishRevive(session, actor, helper) {
     // in-place resurrection must release it so a later death is counted and
     // announced instead of looking like the same corpse forever.
     session.deathTimerStart = undefined;
+    session.partyPvpDeath = null;
     session.partyReviveCombatPauseStartedAt = undefined;
     session.partyReviveCombatPausedMs = undefined;
     // Only an actual in-place resurrection rejoins an ongoing raid. Town

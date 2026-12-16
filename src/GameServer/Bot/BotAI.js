@@ -620,7 +620,8 @@ const BotAI = {
                 ? invoke('GameServer/Bot/Population/BackgroundPartyState').find(session.hotBackgroundPartyId)
                 : null;
             const failedBotClanRaid = hotParty?.stats?.raidEncounter?.status === 'failed';
-            const partyRescuePending = !failedBotClanRaid && (ritualRescuePending
+            const pvpCasualty = require('./PartyPvpDeath').matches(session.partyPvpDeath, session.hotBackgroundPartyId);
+            const partyRescuePending = (!failedBotClanRaid || pvpCasualty) && (ritualRescuePending
                 || rescueLeader && !PartyRevivalService.shouldTownRespawn(rescueLeader, session));
             // Companions wait for the party's resurrection attempt.  The
             // normal town restart remains the escape hatch for a wipe, an

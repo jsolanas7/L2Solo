@@ -8,6 +8,7 @@ const World = invoke('GameServer/World/World');
 const RaidEntityIndex = invoke('GameServer/World/RaidEntityIndex');
 const Database = invoke('Database');
 const ColdClock = require('./ColdClock');
+const PartyPvpDeath = require('../PartyPvpDeath');
 const Guests = require('./HotPartyGuests');
 const pending = new Set();
 const raidFailures = new Set();
@@ -284,7 +285,9 @@ function readinessReason(party, states, timestamp = Date.now()) {
         previousDamageCasualties: Math.max(0, casualties.length - 1),
         remainingHpRatio: Number(party.stats.raidEncounter.hp) / Math.max(1, Number(party.stats.raidEncounter.maxHp))
     }) === 'continue');
-    const toleratedCorpse = s => canContinue && !(s.vitals.hp > 0);
+    const hasSurvivor = states.some(s => s.vitals.hp > 0);
+    const toleratedCorpse = s => !(s.vitals.hp > 0) && (canContinue
+        || hasSurvivor && PartyPvpDeath.pending(s.stats?.partyPvpDeath, party.partyId));
     const member = states.find(s => s.phase !== 'cold'
         || !s.accountName
         || (!['grouped', 'hunting', 'resting'].includes(s.activity) && !toleratedCorpse(s))
@@ -482,22 +485,23 @@ async function activate(partyId, reason = 'near_player', options = {}) {
         reserved = true;
         syncColdRaidHp(party);
         const Manager = invoke('GameServer/Bot/BotManager');
+        const continuingRaid = raidObjective(party) && party.stats?.raidEncounter?.status === 'active'
+            && !!party.stats.raidEncounter.encounter;
+        const preserveVitals = continuingRaid || states.some(s => PartyPvpDeath.pending(s.stats?.partyPvpDeath, party.partyId));
         for (let i = 0; i < states.length; i++) {
             const s = states[i], placement = placements[i];
-            const continuingRaid = raidObjective(party) && party.stats?.raidEncounter?.status === 'active'
-                && !!party.stats.raidEncounter.encounter;
             const session = await Manager.loadAndSpawnBot(s.accountName, { name: s.name, homeRegion: s.homeRegion,
-                prepareOnly: true, spawnReady: !continuingRaid, readyOnActivation: !continuingRaid, plan: 'hunting', backgroundActivity: 'grouped',
+                prepareOnly: true, spawnReady: !preserveVitals, readyOnActivation: !preserveVitals, plan: 'hunting', backgroundActivity: 'grouped',
                 currentSpot: placement.spot, coldLifeState: s, populationLocationPolicy: 'physical', ...placement.loc });
             if (!session || id(session) !== s.characterId) throw Error('party_spawn_failed');
-            if (continuingRaid) {
+            if (preserveVitals) {
                 const actor = session.actor;
                 actor.setHp?.(actor.fetchMaxHp() * Math.max(0, Math.min(1, s.vitals.hp / Math.max(1, s.vitals.maxHp))));
                 actor.setMp?.(actor.fetchMaxMp() * Math.max(0, Math.min(1, s.vitals.mp / Math.max(1, s.vitals.maxMp))));
                 actor.state.setDead?.(!(s.vitals.hp > 0));
-                session.raidPreparationComplete = true;
+                if (continuingRaid) session.raidPreparationComplete = true;
                 if (!(s.vitals.hp > 0)) {
-                    session.hotRaidCasualtyAt = Date.now();
+                    if (continuingRaid) session.hotRaidCasualtyAt = Date.now();
                     session.deathTimerStart = Date.now();
                 }
             }

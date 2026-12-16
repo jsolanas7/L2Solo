@@ -132,13 +132,17 @@ async function run() {
 
     session.actor.deathExperience = { expBeforeDeath: 1300, expLost: 100,
         expAfterDeath: 1200, penaltyAppliedAt: 100, pendingRestoration: true };
+    session.partyPvpDeath = { partyId: 'pvp-party', released: false };
     await LifeState.markCold(session, 'death_handoff');
+    assert.deepStrictEqual(saved.stats.partyPvpDeath, session.partyPvpDeath, 'cooling preserves a retained PvP casualty');
     assert.deepStrictEqual(saved.stats.deathExperience, session.actor.deathExperience,
         'hot death entitlement must be captured when cooling');
     assert.notStrictEqual(saved.stats.deathExperience, session.actor.deathExperience);
     session.actor.deathExperience.pendingRestoration = false;
     session.actor.deathExperience.resolutionReason = 'resurrection';
+    session.partyPvpDeath = null;
     await LifeState.markCold(session, 'resurrection_handoff');
+    assert.strictEqual(saved.stats.partyPvpDeath, null, 'a revived hot bot must clear the old persisted PvP restriction');
     assert.strictEqual(saved.stats.deathExperience.pendingRestoration, false,
         'hot restoration must replace the stale pending cold snapshot');
     session.actor.deathExperience = null;

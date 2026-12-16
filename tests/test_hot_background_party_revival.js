@@ -7,6 +7,7 @@ const World = invoke('GameServer/World/World');
 const State = invoke('GameServer/Model/State');
 const Effects = invoke('GameServer/Skills/C4SkillEffects');
 const Threats = invoke('GameServer/Bot/AI/BotPvpThreats');
+const PvpDeath = require('../src/GameServer/Bot/PartyPvpDeath');
 const saved = [];
 function patch(o, k, v) { const old = o[k]; saved.push(() => o[k] = old); o[k] = v; }
 const resurrection = { fetchPassive: () => false, fetchSkillType: () => 'resurrect',
@@ -16,7 +17,7 @@ function member(id, skills = []) {
     const state = new State();
     const actor = { state, x: 0, mp: 100, fetchId: () => id, fetchName: () => `test_${id}`,
         fetchLocX() { return this.x; }, fetchLocY: () => 0, fetchLocZ: () => 0, fetchHead: () => 0,
-        fetchIsOnline: () => true, isDead: () => state.fetchDead(), fetchClassId: () => 0,
+        fetchIsOnline: () => true, isDead: () => state.fetchDead(), fetchClassId: () => 0, fetchKarma: () => 0,
         hp: 100, fetchHp() { return this.hp; }, setHp(value) { this.hp = value; }, fetchMaxHp: () => 100, fetchMaxMp: () => 100, fetchMp() { return this.mp; },
         canUseSkill: () => true, skillset: { skills }, fetchDestId() { return this.dest; },
         select({id}) { this.dest = id; }, unselect() { this.dest = undefined; },
@@ -28,6 +29,42 @@ function member(id, skills = []) {
     return s;
 }
 try {
+    // Classify the native death, before AI clears transient PvP threats.
+    // A monster kill without PvP keeps the original farming recovery.
+    {
+        const fs = require('node:fs'), vm = require('node:vm');
+        const filename = require.resolve('../src/GameServer/Actor/Generics/Die');
+        const deps = {
+            'GameServer/Network/Response': { die: () => Buffer.from([0]) },
+            'GameServer/Effects/EffectStore': { prune() {} },
+            'GameServer/Effects/EffectTicker': { clearAll() {}, refreshEffects() {} },
+            'GameServer/Actor/Generics/CalculateStats': () => {},
+            'GameServer/Skills/ChargeLifecycle': { clear() {} },
+            'GameServer/World/ArenaDuelService': { duelForActor: () => null, onPlayerDeath: () => false },
+            'GameServer/Clan/ClanAllianceService': { onDeath() {} },
+            'GameServer/Bot/Population/BotLifeState': { cachedState: () => null, notifyNearFacts() {} },
+            'GameServer/Bot/AI/BotEventJournal': { record() {} },
+            'GameServer/Bot/DecisionTrace': { on: () => false },
+            'GameServer/Bot/AI/BotPvpThreats': { context: () => ({ threats: [] }) }
+        };
+        const module = { exports: {} };
+        vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { module,
+            require: require('node:module').createRequire(filename),
+            invoke: name => deps[name] || invoke(name), Buffer, utils });
+        const victim = member(2000400);
+        victim.arenaEphemeral = false; victim.actor.destructor = () => {};
+        module.exports(victim, victim.actor, { killer: { fetchId: () => 2000401 } });
+        assert.strictEqual(victim.partyPvpDeath.partyId, 'revival');
+        assert.strictEqual(victim.partyPvpDeath.released, false);
+        victim.actor.state.setDead(false);
+        module.exports(victim, victim.actor, { source: { fetchKind: () => 'Monster' } });
+        assert.strictEqual(victim.partyPvpDeath, null, 'a later farming death does not inherit the PvP restriction');
+        victim.actor.state.setDead(false);
+        deps['GameServer/Bot/AI/BotPvpThreats'].context = () => ({ threats: [{}] });
+        module.exports(victim, victim.actor, { source: { fetchKind: () => 'Monster' } });
+        assert.strictEqual(victim.partyPvpDeath.released, false, 'a monster finishing a bot during active PvP still counts');
+    }
+
     const leader = member(2000100, [resurrection]);
     const healer = member(2000101, [resurrection]);
     const fallen = member(2000102);
@@ -65,6 +102,7 @@ try {
     fallen.hotRaidCasualtyAt = now;
     fallen.hotRaidCasualtyRole = 'damage';
     patch(global, 'setTimeout', fn => { nativeTimers.push(fn); return 0; });
+    PvpDeath.noteDeath(fallen, true);
     const result = Effects.execute(leader, leader.actor, fallen.actor, resurrection);
     assert.strictEqual(result.resurrected, true);
     assert(fallen.packets.some(p => p[0] === 0x07));
@@ -72,6 +110,7 @@ try {
     assert.strictEqual(fallen.actor.isDead(), false);
     assert.strictEqual(fallen.actor.fetchHp(), 70, 'C4 doRevive: a resurrection gives 70% of max HP');
     assert.strictEqual(fallen.deathTimerStart, undefined);
+    assert.strictEqual(fallen.partyPvpDeath, null, 'a real resurrection clears the PvP death restriction');
     assert.strictEqual(fallen.hotRaidCasualtyAt, undefined, 'a real resurrection returns a tolerated casualty to the raid');
     assert.strictEqual(fallen.hotRaidCasualtyRole, undefined);
     assert.strictEqual(fallen.actor.x, 0, 'native resurrection keeps the corpse location');
@@ -104,7 +143,75 @@ try {
     leader.actor.state.setDead(true); healer.actor.state.setDead(true);
     assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now), true, 'a wipe releases the group for town recovery');
 
+    // PvP deaths stay dead even after combat ends, without a healer and far
+    // beyond the ordinary respawn/rescue deadlines. PvE keeps its old rules.
+    leader.actor.state.setDead(false); healer.actor.state.setDead(false);
+    leader.actor.skillset.skills = []; healer.actor.skillset.skills = [];
+    PvpDeath.noteDeath(fallen, true);
+    fallen.deathTimerStart = now - 13000;
+    danger = true;
+    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now), false);
+    danger = false; healer.actor.x = 10000;
+    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now + 86400000), false,
+        'ending PvP, elapsed time and a distant survivor cannot auto-revive a PvP casualty');
+    healer.actor.x = 0;
+    PvpDeath.noteDeath(fallen, false);
+    assert.strictEqual(Revival.shouldTownRespawn(leader, fallen, now + 13000), true,
+        'a farming death without a healer retains its existing town restart');
+    PvpDeath.noteDeath(fallen, true);
+    healer.actor.state.setDead(true); healer.deathTimerStart = now - 13000;
+    PvpDeath.noteDeath(healer, true);
+    assert.strictEqual(Revival.shouldTownRespawn(leader, healer, now + 86400000), false,
+        'successive PvP casualties wait while the leader remains alive');
+
+    const checkpoint = saved.length;
+    try {
+        const Dispatcher = invoke('GameServer/Bot/BotAI');
+        const nativeGenerics = invoke(path.actor);
+        const noops = {
+            'GameServer/Bot/AI/BotClanChat': ['flush'],
+            'GameServer/Bot/Economy/BotTradeChat': ['flush'],
+            'GameServer/Bot/AI/PendingSweep': ['prune'],
+            'GameServer/Bot/Population/PopulationService': ['recordHotTick'],
+            'GameServer/Bot/Population/BotGlobalChat': ['offerReply'],
+            'GameServer/Bot/BotTradeService': ['cleanup'],
+            'GameServer/Bot/AI/BotAmbientDirector': ['cleanup'],
+            'GameServer/Bot/AI/BotTownTravel': ['holdMeeting']
+        };
+        for (const [name, keys] of Object.entries(noops)) for (const key of keys) patch(invoke(name), key, () => undefined);
+        const lod = invoke('GameServer/Bot/AI/HotActorLodPolicy');
+        patch(lod, 'evaluate', () => ({ tier: 'full', playerVisible: true }));
+        patch(lod, 'shouldRefreshStatus', () => false);
+        patch(lod, 'budgetExceeded', () => false);
+        patch(Date, 'now', () => now + 86400000);
+        patch(Math, 'random', () => 1);
+        const restarts = [];
+        patch(invoke('GameServer/ClanHall/BotVisit'), 'restartHall', () => null);
+        patch(Dispatcher, 'say', () => {});
+        patch(nativeGenerics, 'teleportTo', (s, a, to) => restarts.push({ s, to }));
+        Dispatcher.tick(fallen);
+        assert.strictEqual(fallen.actor.isDead(), true, 'the real death dispatcher keeps a PvP casualty dead');
+        assert.strictEqual(restarts.length, 0);
+        // A failed raid may not bypass the same PvP death rule.
+        stats.raidEncounter = { status: 'failed' };
+        Dispatcher.tick(fallen);
+        assert.strictEqual(fallen.actor.isDead(), true);
+        delete stats.raidEncounter;
+        leader.actor.state.setDead(true); leader.deathTimerStart = now - 13000;
+        PvpDeath.noteDeath(leader, true);
+        for (const member of [fallen, leader, healer]) Dispatcher.tick(member);
+        assert(group.every(s => !s.actor.isDead()), 'a full wipe releases every casualty, including after the first has revived');
+        const town = invoke('GameServer/World/TownRespawn').getRespawnCoords(0, 0, 0);
+        assert.strictEqual(restarts.length, 3);
+        assert(restarts.every(r => JSON.stringify(r.to) === JSON.stringify(town)), 'all wiped members restart in town');
+        assert(group.every(s => s.partyPvpDeath === null), 'town recovery clears each released death');
+    } finally {
+        while (saved.length > checkpoint) saved.pop()();
+    }
+
     // An ongoing autonomous raid can rescue a DPS without stopping everyone.
+    group.forEach(s => { s.actor.hp = 100; s.actor.mp = 100; });
+    fallen.actor.state.setDead(true);
     stats.objective = { sourceKind: 'raid' };
     leader.raidPreparationComplete = true;
     leader.actor.state.setDead(false); healer.actor.state.setDead(false);

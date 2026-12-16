@@ -6,6 +6,7 @@ const DataCache = invoke('GameServer/DataCache');
 const SkillModel = invoke('GameServer/Model/Skill');
 const PartyAwareness = invoke('GameServer/Bot/AI/PartyAwareness');
 const PartyCombatState = invoke('GameServer/Bot/AI/PartyCombatState');
+const PartyPvpDeath = require('../PartyPvpDeath');
 
 const PARTY_REVIVE_TIMEOUT_MS = 60000;
 const PARTY_REVIVE_APPROACH_DISTANCE = 1500;
@@ -473,9 +474,12 @@ function requestResurrection(session, target, skill, attempt, Generics, now) {
 }
 
 function shouldTownRespawn(leaderSession, deadSession, now = Date.now()) {
-    if (!isRescueMember(deadSession, leaderSession) || !leaderSession?.actor?.fetchIsOnline?.()) return true;
+    if (!isRescueMember(deadSession, leaderSession)) return true;
     const attempt = leaderSession.partyRevivalAttempt;
     const members = partySessions(leaderSession);
+    const pvpRecovery = PartyPvpDeath.townRecoveryAllowed(deadSession, members);
+    if (pvpRecovery !== null) return pvpRecovery;
+    if (!leaderSession?.actor?.fetchIsOnline?.()) return true;
     if (attempt?.targetId === deadSession.actor.fetchId()) {
         const provider = members.find(s => s.actor.fetchId() === attempt.providerId);
         if (isAlive(provider) && preserveCast(provider, attempt, now)) return false;

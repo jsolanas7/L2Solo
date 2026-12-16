@@ -36,6 +36,7 @@ async function run() {
         if (id === 2) await DB.execute(['INSERT INTO skills (selfId, name, passive, level, characterId) VALUES (?,?,?,?,?)',
             [1016, 'Resurrection', 0, 1, id]]);
         const stats = { deaths: id === 1 ? 1 : 0, coldPvp: { recoverUntil: id === 1 ? at + 90000 : 0 },
+            ...(id === 1 ? { partyPvpDeath: { partyId: 'revival-party', released: false } } : {}),
             coldCombat: { version: 1, classId: 0, skills: [] } };
         await DB.execute([`INSERT INTO bot_life_state(characterId,accountName,characterName,phase,activity,spotId,hp,maxHp,mp,maxMp,level,
             locX,locY,locZ,nextResolveAt,lastResolvedAt,updatedAt,statsJson)
@@ -89,6 +90,7 @@ async function run() {
     assert.strictEqual(Life.cachedState(1).vitals.hp, revivedHp, 'a resurrection gives 70 % HP (Lisvus doRevive)');
     assert(states().every(s => !Object.hasOwn(s.stats, 'coldRevival')), 'the outcome creates no intermediate cast state');
     assert.strictEqual(Life.cachedState(1).stats.coldPvp.recoverUntil, 0);
+    assert.strictEqual(Life.cachedState(1).stats.partyPvpDeath, null, 'a paid resurrection releases the PvP casualty');
     assert((await Repository.load(1)).relations.some(r => r.targetId === 2 && r.lastHelpAt.resurrected === at));
     assert.notStrictEqual(resolve().debug.reason, 'party_resurrected');
     const memory = await Repository.load(1);
